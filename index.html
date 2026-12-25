@@ -44,7 +44,6 @@ button:disabled{opacity:.6}
   <button id="findDodo">I Found Dodo</button>
   <button id="findMimi">I Found Mimi</button>
   <button id="restore">Give me a photo to restore</button>
-  <p id="hunt" role="status"></p>
 
   <div id="task" hidden>
     <img id="target" alt="Photo to copy">
@@ -57,9 +56,9 @@ button:disabled{opacity:.6}
     <button id="snap">Take photo</button>
     <label for="shotFile" id="shotLabel" hidden>Take a photo from the same spot</label>
     <input id="shotFile" type="file" accept="image/*" capture="environment" hidden>
-    <button id="override" hidden>Grown-up says it's right</button>
     <button id="close">Close camera</button>
   </div>
+  <p id="hunt" role="status"></p>
 </main>
 <script>
 // Pure step detector. Input: acceleration magnitude in m/s^2 (gravity included), time in ms.
@@ -152,7 +151,7 @@ function matchScore(a, b){
     for(let i=0;i<N*N;i++){ const r=d[i*4],g=d[i*4+1],bl=d[i*4+2],s=r+g+bl+30;
       f[0].push((r+g+bl)/3); f[1].push((r-g)/s); f[2].push((bl-g)/s); } return f; };
   const A=feat(a), B=feat(b); let best=-1, bp, bq;
-  for(const z of [0.9,0.95,1,1.05,1.1]) for(let dx=-5;dx<=5;dx++) for(let dy=-5;dy<=5;dy++){
+  for(const z of [0.75,0.83,0.9,0.95,1,1.05,1.1,1.2,1.32]) for(let dx=-10;dx<=10;dx+=2) for(let dy=-10;dy<=10;dy+=2){
     const P=[],Q=[];
     for(let y=0;y<N;y++) for(let x=0;x<N;x++){
       const u=Math.round((x-24)*z+24+dx), v=Math.round((y-24)*z+24+dy);
@@ -193,7 +192,7 @@ async function openCam(name){
   const ref = new Image(); ref.src = PHOTOS[name]; await ref.decode();
   $('ghost').src = ref.src;
   $('view').style.aspectRatio = ref.width + '/' + ref.height;
-  $('cam').hidden = false; $('override').hidden = true; $('shotFile').value = '';
+  $('cam').hidden = false; $('shotFile').value = '';
   const live = on => { $('view').hidden = $('snap').hidden = !on; $('shotFile').hidden = $('shotLabel').hidden = on; };
   live(true); $('snap').disabled = true;
   try {
@@ -222,15 +221,24 @@ function pixels(source, w, h, ratio){
 }
 async function check(source, w, h){
   const name = goal, run = camRun;
+  tell('Checking...');
   const ref = new Image(); ref.src = PHOTOS[name]; await ref.decode();
   const ratio = ref.width / ref.height;
   const r = matchScore(pixels(ref, ref.width, ref.height, ratio), pixels(source, w, h, ratio));
   if (run !== camRun) return;
-  if (r.score > 0.7 && r.worst < 0.85) win(name);
+  // Birds are hand-held, so only the overall match counts for them.
+  let pass = r.score > 0.65 && r.worst < 1.0;
+  if (names[name]){ // the right bird must also beat the other bird
+    const o = new Image(); o.src = PHOTOS[name === 'dodo' ? 'mimi' : 'dodo']; await o.decode();
+    pass = r.score > 0.6 && r.score > matchScore(pixels(o, o.width, o.height, ratio), pixels(source, w, h, ratio)).score;
+    if (run !== camRun) return;
+  }
+  if (pass) win(name);
   else {
-    tell(r.score > 0.7 ? 'So close! Something is not in the right place. Check each thing and try again.'
-                       : "That doesn't match yet. Line it up with the faded picture and try again.");
-    $('override').hidden = false; $('shotFile').value = '';
+    const info = ' (match ' + Math.round(r.score * 100) + ', difference ' + Math.round(r.worst * 100) + ')';
+    tell((!names[name] && r.score > 0.65 ? 'So close! Check each thing is in its place and try again.'
+                       : "That doesn't match yet. Line it up with the faded picture and try again.") + info);
+    $('shotFile').value = '';
   }
 }
 function win(name){
@@ -258,7 +266,6 @@ $('shotFile').onchange = async e => {
   try { const b = await createImageBitmap(f, { imageOrientation:'from-image' }); await check(b, b.width, b.height); }
   catch { tell('Could not read that photo. Try again.'); }
 };
-$('override').onclick = () => win(goal);
 $('close').onclick = () => { closeCam(); tell(''); };
 </script>
 </body>
