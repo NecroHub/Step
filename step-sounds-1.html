@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Step Sounds</title>
+<style>
+:root{--bg:#e9f3ee;--ink:#173a35;--card:#fff;--pop:#b8326b;--on:#fff;color-scheme:light}
+@media(prefers-color-scheme:dark){:root{--bg:#10221f;--ink:#e4f4ee;--card:#1b332f;--pop:#ff8fbd;--on:#2a0b18;color-scheme:dark}}
+body{margin:0;background:var(--bg);color:var(--ink);font:18px/1.4 ui-rounded,"Trebuchet MS",sans-serif}
+main{max-width:420px;margin:auto;padding:24px;text-align:center}
+#count{font-size:120px;font-weight:800;line-height:1.1;margin:12px 0}
+button,select,input{font:inherit;color:inherit;width:100%;box-sizing:border-box;margin:6px 0}
+button,select{padding:14px;border:2px solid var(--pop);border-radius:18px;background:var(--card)}
+#start{background:var(--pop);color:var(--on);font-weight:700}
+label{display:block;text-align:left;margin-top:14px}
+input[type=range]{accent-color:var(--pop)}
+#status{min-height:3em}
+</style>
+</head>
+<body>
+<main>
+  <h1>Step Sounds</h1>
+  <div id="count">0</div>
+  <p>steps</p>
+  <button id="start">Start walking</button>
+  <button id="test">Test sound</button>
+  <p id="status" role="status">Tap Start, then walk with the screen on.</p>
+  <label for="sound">Sound</label>
+  <select id="sound"><option value="pop">Pop</option><option value="squeak">Squeak</option><option value="thud">Thud</option></select>
+  <label for="file">Or use your own short audio file</label>
+  <input id="file" type="file" accept="audio/*">
+  <label for="sens">Sensitivity (higher catches softer steps)</label>
+  <input id="sens" type="range" min="1" max="10" value="5">
+</main>
+<script>
+// Pure step detector. Input: acceleration magnitude in m/s^2 (gravity included), time in ms.
+function createDetector(){
+  let gravity = null, smooth = 0, armed = true, last = -Infinity;
+  return function(mag, t, threshold){
+    if (!Number.isFinite(mag)) return false;
+    if (gravity === null) gravity = mag;
+    gravity += (mag - gravity) * 0.02;
+    smooth += (mag - gravity - smooth) * 0.3;
+    if (smooth < threshold * 0.4) armed = true;
+    if (armed && smooth > threshold && t - last > 300){
+      armed = false; last = t; return true;
+    }
+    return false;
+  };
+}
+const $ = id => document.getElementById(id);
+let ctx, custom = null, running = false, detect, steps = 0, gotData = false, lock = null;
+const say = text => $('status').textContent = text;
+
+function audio(){
+  ctx ||= new (window.AudioContext || window.webkitAudioContext)();
+  if (ctx.state !== 'running') ctx.resume();
+  return ctx;
+}
+function play(){
+  const c = audio(), t = c.currentTime;
+  if (custom){
+    const s = c.createBufferSource(); s.buffer = custom; s.connect(c.destination); s.start(); return;
+  }
+  const [type, from, to, len] = {
+    pop:['sine',300,900,0.1], squeak:['triangle',900,1700,0.15], thud:['sine',160,50,0.18]
+  }[$('sound').value];
+  const o = c.createOscillator(), g = c.createGain();
+  o.type = type;
+  o.frequency.setValueAtTime(from, t);
+  o.frequency.exponentialRampToValueAtTime(to, t + len);
+  g.gain.setValueAtTime(0.8, t);
+  g.gain.exponentialRampToValueAtTime(0.001, t + len);
+  o.connect(g).connect(c.destination);
+  o.start(t); o.stop(t + len);
+}
+function onMotion(e){
+  const a = e.accelerationIncludingGravity;
+  if (!a || a.x === null || a.y === null || a.z === null) return;
+  if (!gotData){ gotData = true; say('Listening. Start walking!'); }
+  const threshold = 3.2 - $('sens').value * 0.25; // uncalibrated
+  if (detect(Math.hypot(a.x, a.y, a.z), performance.now(), threshold)){
+    $('count').textContent = ++steps; play();
+  }
+}
+async function keepAwake(){
+  try { lock = await navigator.wakeLock?.request('screen'); } catch { lock = null; }
+}
+function stop(){
+  running = false;
+  removeEventListener('devicemotion', onMotion);
+  lock?.release().catch(() => {}); lock = null;
+  $('start').textContent = 'Start walking';
+}
+$('start').onclick = async () => {
+  if (running){ stop(); say('Stopped.'); return; }
+  audio();
+  if (!window.DeviceMotionEvent){ say('No motion sensor support here. Open this on a phone.'); return; }
+  if (typeof DeviceMotionEvent.requestPermission === 'function'){
+    let answer;
+    try { answer = await DeviceMotionEvent.requestPermission(); } catch { answer = 'error'; }
+    if (answer !== 'granted'){ say('Motion access was not granted. Open over https in Safari and allow it.'); return; }
+  }
+  running = true; gotData = false; detect = createDetector();
+  $('start').textContent = 'Stop';
+  say('Waiting for the motion sensor...');
+  addEventListener('devicemotion', onMotion);
+  keepAwake();
+  setTimeout(() => { if (running && !gotData) say('No sensor data. Open this over https in your phone browser. On Android Chrome, also check Settings, Site settings, Motion sensors, and allow it.'); }, 2000);
+};
+document.addEventListener('visibilitychange', () => { if (running && !document.hidden){ audio(); keepAwake(); } });
+$('test').onclick = play;
+$('file').onchange = async e => {
+  const f = e.target.files[0];
+  if (!f){ custom = null; return; }
+  try { custom = await audio().decodeAudioData(await f.arrayBuffer()); say('Custom sound loaded.'); play(); }
+  catch { custom = null; say('Could not read that audio file. Try an mp3 or wav.'); }
+};
+</script>
+</body>
+</html>
